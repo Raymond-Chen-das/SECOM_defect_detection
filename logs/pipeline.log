@@ -1,0 +1,105 @@
+pipeline.log — 執行流水帳（只 append，記錄「做了什麼」）
+========================================================
+
+[2026-06-21 11:25] [前置] 執行：資料結構非破壞性核對
+輸入：data/uci-secom.csv
+輸出：1567 筆資料；592 欄（Time + 特徵 0..589 共 590 個 + Pass/Fail）；標籤 pass(-1)=1463 / fail(+1)=104（fail 率 6.64%）；時間範圍 2008-01-08 ～ 2008-12-10。
+異常：藍圖宣稱 591 感測特徵，實際為 590（待 Phase 0.5 正式記錄）。
+---
+
+[2026-06-21 11:32] [前置] 執行：建立專案目錄結構
+輸入：—
+輸出：src/ docs/ logs/ reports/figures/ data/processed/ 建立完成。
+異常：無。
+---
+
+[2026-06-21 11:35] [前置] 執行：建立虛擬環境並安裝套件
+輸入：python -m venv .venv；pip install numpy pandas pyarrow scipy scikit-learn xgboost torch plotly kaleido umap-learn
+輸出：安裝成功並通過匯入煙霧測試；版本鎖入 requirements.txt。
+異常：無。torch 為 CPU 版（2.12.1+cpu），CUDA 不可用（符合預期）。
+---
+
+[2026-06-21 12:00] [Phase 0] 執行：撰寫統一評估框架協定
+輸入：藍圖 Phase 0
+輸出：docs/evaluation-framework.md（統一分數口徑/統一指標/雙軌驗證/防洩漏鐵則/可重現，SEED=42）。
+異常：無。
+---
+
+[2026-06-21 12:10] [Phase 0.5] 執行：src/00_data_contract.py 資料契約驗證
+輸入：data/uci-secom.csv
+輸出：docs/data-contract.md。1567 筆 × 592 欄（590 特徵）；標籤 -1=pass/+1=fail 經獨立佐證鎖定；
+      零變異 116 欄、缺失>90% 4 欄、缺失>50% 28 欄；重複時間戳 33；時間跨度 337 天但晚期 hold-out fail 僅 12~14。
+異常：(1) 藍圖 591 特徵 vs 實際 590；(2) 時間外推 hold-out fail 過少 → 觸發藍圖停損點，停下待確認。
+---
+
+[2026-06-21 13:00] [Phase 1] 執行：src/eval_framework.py 共用評估框架
+輸入：Phase 0 協定
+輸出：統一指標(PR-AUC/top-k lift/低FPR partial AUC/trivial baseline) + 防洩漏 CV OOF + bootstrap CI + 時間切分。通過合成資料煙霧測試。
+異常：無。
+---
+
+[2026-06-21 13:20] [Phase 1] 執行：src/01_eda.py EDA + 結構性特徵篩選
+輸入：data/uci-secom.csv（只用 dev=最早75%，holdout 封存）
+輸出：dev=1175(fail 90,7.66%)/holdout=392(fail 14,3.57%)；590→保留444（刪零變異122、高缺失>50% 24）；
+      最強單變量 AUC≈0.673（訊號微弱分散）；共線性>0.95 261對；製程漂移(早7.66%→晚3.57%)。
+      產出 4 圖、dev/holdout.parquet、feature_selection.csv、docs/eda-summary.md。
+異常：修正單變量訊號改只在保留特徵上算（原含高缺失欄假訊號）。
+---
+
+[2026-06-21 13:30] [Phase 1] 執行：src/02_imputation_compare.py 中位數 vs MICE（背景）
+輸入：data/processed/dev.parquet
+輸出：（執行中）3×5 CV，LR 探針，PR-AUC + bootstrap CI，MICE 計時。
+異常：MICE 單次約 36s，故重複次數設 3 控制成本。
+---
+
+[2026-06-21 13:45] [Phase 1] 完成：缺失值對照實驗結果
+輸出：median PR-AUC 0.1785[0.1289,0.2643] vs MICE 0.1740[0.1200,0.2520]；MICE 點估計落在 median CI 內（無實質提升）；
+      成本 median 5.8s vs MICE 824.8s（143×）。兩者皆遠高於隨機基準 0.0766（pipeline 有抓到訊號）。
+      寫入 docs/experiment-tracking.md 實驗1。
+異常：無。結論=採用中位數插補（誠實負面結果）。
+---
+
+[2026-06-21 14:10] [Phase 2] 執行：src/03_supervised_xgb.py 監督式 XGBoost 基準
+輸入：data/processed/dev.parquet（444 特徵，XGBoost 原生吃 NaN）
+輸出：軌一 5×5 CV，PR-AUC 0.1832[0.1475,0.2503]（2.4×基準0.0766）；partial AUC 0.5582；lift top5=3.32 top10=2.32。
+      trivial（全猜pass）accuracy 0.9234 但 fail recall=0。產出 fig05、oof_xgb.parquet、experiment-tracking 實驗2。
+異常：首次 kaleido teardown 偶發崩潰 → 加 safe_write_image(重試)+關鍵產出移到圖前；重跑成功。
+---
+
+[2026-06-21 14:30] [Phase 2 選配] 執行：src/04_smote_compare.py SMOTE vs 權重法
+輸入：data/processed/dev.parquet（兩臂皆 median 插補以隔離變因）
+輸出：權重法 PR-AUC 0.1841[0.1475,0.2526] vs SMOTE 0.1566[0.1267,0.2097]；SMOTE 未贏（略差）。
+      SMOTE 只在訓練 fold 重抽（imblearn Pipeline 防洩漏）。產出 fig06、experiment-tracking 實驗3。
+異常：無。
+---
+
+[2026-06-21 15:00] [Phase 3] 執行：src/05_anomaly_detection.py 異常偵測主軸
+輸入：data/processed/dev.parquet
+輸出：軌一 5×5 CV。IF PR-AUC 0.1152[0.0854,0.1820]=監督式63%；LOF 0.1017[0.0835,0.1384]=55%；
+      AE 0.1131[0.0915,0.1547]=62%。AE 只用 pass 訓練、early stopping 看 pass-only。
+      AE 未贏過 IF（落 IF CI 內）。產出 fig07/fig08、oof_scores.parquet、experiment-tracking 實驗4。
+異常：fig08 首版被極端離群值(pass 重建誤差5.4e5)壓垮 → 改 log10 尺度重生，腳本同步修正。
+---
+
+[2026-06-21 16:00] [Phase 4] 執行：src/06_calibration_cost.py 機率校準 + 成本敏感決策
+輸入：data/processed/oof_scores.parquet（dev OOF，holdout 未碰）
+輸出：isotonic 校準(dev fit)。Brier：XGBoost 0.0656(最佳)、AD~0.069。閉式 p*=1/(1+20)=0.0476。
+      兩門檻診斷：閉式 vs 經驗門檻決策一致(XGBoost 75/504)→操作區校準可信。
+      r=20 期望成本：XGBoost 804 vs 最佳 AD 1069（AD 辨識力弱塌縮為近乎全攔）。
+      成本掃描 r∈[1,50]。產出 fig09(reliability 校準前後)、fig10(成本敏感度)、experiment-tracking 實驗5。
+異常：(1)初版門檻診斷只比數值會誤導→改比決策(TP/FP)是否一致；(2)fig09 校準前標籤誤稱「膨脹」→改中性「未校準」。
+---
+
+[2026-06-22 09:30] [Phase 5] 執行：src/07_stress_test.py 壓力測試 + reports/final-report.md
+輸入：dev.parquet + holdout.parquet（holdout 首次且唯一一次碰）
+輸出：時間外推 holdout（全 dev 訓練、holdout 評估一次）：lift XGB 2.39→2.02、IF 1.50→1.98、AE 1.48→1.40，
+      皆>1 無時間洩漏崩潰、監督式優勢收窄。特徵消融移除 top-10 PR-AUC 0.1832→0.1850（退化 -1.0%）。
+      產出 fig11/fig12、experiment-tracking 實驗6、reports/final-report.md（六段式）。
+異常：無。
+---
+
+[2026-06-22 10:20] [維護] 執行：整體 code-audit(完整7點) + /ds-report 品質審查 + 補 evaluation-report.md
+輸出：審查 0 Critical（全編譯通過、6實驗無重複）；補 docs/evaluation-report.md（修正索引缺口）；
+      /ds-report 5項全通過，套用3處措辭微調(絕對量級/時間外推保守/AE-IF各擅場)至 final-report.md。
+異常：無。
+---

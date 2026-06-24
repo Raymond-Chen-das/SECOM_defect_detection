@@ -1,0 +1,25 @@
+# SECOM 製程瑕疵偵測 — 套件鎖版本清單
+# Python 3.13.3 / Windows AMD64 / 虛擬環境 .venv
+# 安裝指令：python -m venv .venv && .venv/Scripts/python -m pip install -r requirements.txt
+#
+# 直接依賴鎖精確版本（transitive 依賴由 pip 自動解析）
+
+# --- 資料處理與 I/O ---
+numpy==2.4.6
+pandas==3.0.3
+pyarrow==24.0.0          # parquet 讀寫（本專案中間資料一律 .parquet/.csv，禁用 .npy）
+
+# --- 統計 ---
+scipy==1.18.0            # bootstrap 信賴區間、統計檢定
+
+# --- 機器學習 ---
+scikit-learn==1.9.0      # IsolationForest/LOF/OCSVM、IterativeImputer(MICE)、PCA、
+                         # RepeatedStratifiedKFold、PR-AUC、isotonic/Platt 校準、t-SNE
+xgboost==3.3.0           # Phase 2 監督式基準（scale_pos_weight）
+imbalanced-learn==0.14.2 # Phase 2 選配：SMOTE vs 權重法 fold 內對照（含相依 sklearn-compat）
+torch==2.12.1            # Phase 3 半監督 Autoencoder（CPU 版）
+
+# --- 視覺化 ---
+plotly==6.8.0            # 繁中友善互動圖
+kaleido==1.3.0           # plotly 靜態圖輸出至 reports/figures/
+umap-learn==0.5.12       # Phase 5 UMAP 嵌入視覺化

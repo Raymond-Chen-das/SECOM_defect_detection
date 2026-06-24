@@ -1,0 +1,23 @@
+# ===== 虛擬環境 / Python 快取 =====
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+
+# ===== 產生的中間資料（可由 src/00→07 一鍵重建，不入版控）=====
+data/processed/
+
+# ===== 內部 / 私人檔案（不公開）=====
+CLAUDE.md
+reports/白話技術說明.md
+
+# ===== 開發時的原始執行輸出（暫存，非交付物）=====
+logs/*_run.out
+
+# ===== 作業系統 / 編輯器雜項 =====
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
