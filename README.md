@@ -1,6 +1,6 @@
 # SECOM 半導體製程瑕疵偵測：半監督異常偵測的誠實評估
 
-> **Semiconductor defect detection on the SECOM dataset — an honest, leakage-safe benchmark of semi-supervised anomaly detection vs. supervised classification, with probability calibration and cost-sensitive decision-making.**
+> SECOM defect detection with supervised and anomaly models. Compare average precision, a fixed inspection budget and a hypothetical cost ratio on a later sample.
 
 ![Python](https://img.shields.io/badge/Python-3.13-blue)
 ![scikit-learn](https://img.shields.io/badge/scikit--learn-1.9-orange)
@@ -14,34 +14,37 @@
 
 > 在 fail 標籤極稀缺（**6.64%**）、特徵匿名高維（**590 維**）的真實半導體製程資料上，
 > **半監督異常偵測能不能逼近監督式分類的瑕疵辨識力？**
-> 用一個統一評估框架把三範式拉到同一把尺比較，並用成本敏感閾值接到真實決策。
+> 同時檢查排序、固定查驗量和假設成本。
 
-**頭條發現**：半監督 / 無監督異常偵測在**完全不使用 fail 標籤訓練**下，達到監督式 XGBoost
-PR-AUC 的 **~62–63%**——標籤稀缺場景的可行替代方案（但有天花板，誠實揭露於報告）。
+開發集 1,175 筆中有 90 筆瑕疵。依折外分數取前 5%（四捨五入為 59 筆），XGBoost、IF、AE、LOF 分別找出 15、9、10、8 筆。
+
+**後期檢查**　假設漏檢成本為誤報的 20 倍，後期 392 筆資料中，XGBoost 誤報 179 筆、漏掉 6 筆，成本 179＋6×20＝299。全部放行會漏掉 14 筆，成本 280。未證實模型能降低後期成本。
 
 ---
 
-## 核心成果（dev 上 `RepeatedStratifiedKFold(5×5)` + bootstrap 95% CI）
+## 原開發集結果（五折重複五次，固定折外分數做 bootstrap）
 
 | 範式 | 模型 | PR-AUC [95% CI] | 佔監督式 |
 |---|---|---|---|
-| 監督式 | XGBoost | **0.183** [0.148, 0.250] | 100%（上限對照） |
+| 監督式 | XGBoost | **0.183** [0.148, 0.250] | 100%（對照） |
 | 無監督 | Isolation Forest | 0.115 [0.085, 0.182] | **63%** |
 | 半監督 | **Autoencoder** | 0.113 [0.092, 0.155] | 62% |
 | 古典 AD | LOF | 0.102 [0.084, 0.138] | 55% |
 
-> 隨機基準 PR-AUC = 盛行率 0.077；三個 AD 的 CI 下界皆高於隨機 → **抓到真訊號而非雜訊**。
+各模型使用不同程度的標籤資訊。IF、LOF 擬合全部訓練列，AE 依標籤篩出合格品。本案的 PR-AUC 使用 average precision（AP）。舊表 63% 與 62% 是 IF、AE 的 AP 各自除以 XGBoost AP，不能當成瑕疵召回率。
 
-三個誠實的**負面結果**（不挑好看的講）：
-- 高級插補 **MICE 未贏中位數**，卻貴 **143 倍** → 採中位數。
-- **SMOTE 未贏** scale_pos_weight 權重法 → 採權重法。
-- 深度學習 **Autoencoder 未實質贏過 tree-based 的 Isolation Forest** → 「DL 在小型高維表格未必贏」的方法論發現。
+2026-12-16 由原始 CSV 重訓四個主模型。舊表保留封存結果，XGBoost、IF、LOF 折外分數逐筆一致。AE 使用兩個 PyTorch CPU 執行緒，重訓 AP 0.113015，封存 AP 0.113085，個別重建誤差最大絕對差約 9.63，原因未隔離。前 59 筆中的瑕疵數均為 10，不能宣稱逐筆完全重現。
+
+固定每筆重跑後的折外分數，以同一列為單位成對重抽 3,000 次（seed 42）。AE 減 IF 的 AP 差約 −0.0022，百分位法 95% 區間為 [−0.0484, 0.0294]。區間容許兩個方向的差異，未納入重訓變異或時間相依性。
+
+### 方法選擇
+中位數插補比 MICE 省時。SMOTE 的 AP 點估計低於權重法。兩項均未做等效性檢驗。
 
 ---
 
 ## 關鍵圖表
 
-**三範式同尺對照（PR 曲線疊圖）**：監督式（藍）在上，三個 AD 聚於其下、皆高於隨機基準。
+**開發集 PR 曲線**　以瑕疵率 0.0766 為參考。
 
 ![PR 疊圖](reports/figures/fig07_pr_overlay.png)
 
@@ -49,28 +52,26 @@ PR-AUC 的 **~62–63%**——標籤稀缺場景的可行替代方案（但有�
 
 ![AE 重建誤差](reports/figures/fig08_ae_recon_error.png)
 
-**成本敏感決策**：成本比 `r=20` → 閉式最佳門檻 `p* = 1/(1+r) ≈ 0.048`；閉式（理論）與窮舉（經驗）門檻緊密貼合，證明決策穩健。
+**開發集成本**　假設成本比 20，已校準機率的理論門檻為 1/21。開發集同時用於擬合校準器與比較門檻，不能推論部署成本。
 
 ![成本敏感度](reports/figures/fig10_cost_sensitivity.png)
 
-**時間外推壓力測試**：用最晚 25% 資料（全程封存、只碰一次）驗證。三模型 lift 仍 >1，無時間洩漏崩潰。
+**原時間外推結果**　末段瑕疵率從 7.66% 降到 3.57%。此圖比較排序能力，重驗成本見[完整報告](reports/final-report.md)。
 
 ![時間外推](reports/figures/fig11_time_holdout.png)
 
 ---
 
-## 方法論亮點（這份作品想證明的事）
+## 評估方法
 
 - **統一評估框架**：三範式輸出（分類機率 / IF 異常分數 / AE 重建誤差）統一轉成「風險排序分數」，
   用同一組指標（PR-AUC、top-k% lift、低 FPR partial AUC）公平比較；**全程禁用 accuracy 當主秀**
   （全猜 pass 即 92% accuracy 但 fail recall=0）。
-- **防洩漏鐵則**：所有前處理（補值/標準化/特徵選擇）只在訓練 fold `fit`；**Autoencoder 只用 pass 樣本訓練、
-  fail 只當驗證、early stopping 看 pass-only 重建損失**；最晚 25% 時間外推 hold-out 全程封存、最後只碰一次。
-  跑完模型後做一次獨立 fresh-eyes code-audit（0 個 Critical）。
-- **雙軌驗證**：軌一重複分層 K-fold（求統計檢定力）+ 軌二時間外推（驗真實性、戳製程漂移）。
+- 原版先用全開發集排除高缺失與常數欄。重驗時改在各訓練折篩選，25 折都保留相同 444 欄。AE 在外折訓練的合格品內補值及標準化，再切出早停集，故內部早停集參與了前處理，外折測試未參與。
+- 較晚的 392 筆只做時間外推。這次重驗沿用原資料，沒有新的獨立測試集。
 - **機率校準 + 決策理論**：isotonic 校準（reliability + Brier）；成本比當「明示的商業假設、不最佳化」，
   門檻用窮舉求全域最小（非 greedy）；閉式 `p*=1/(1+r)` 解釋「為何安全攸關門檻被壓這麼低」。
-- **效果量導向 + 不確定性誠實**：每個指標報 bootstrap 信賴區間，不假裝有把握；小樣本限制如實標示。
+- 區間只衡量既有折外分數的抽樣變異。
 - **可追溯**：決策與排除選項記於 [`logs/decisions.log`](logs/decisions.log)，實驗記於 [`docs/experiment-tracking.md`](docs/experiment-tracking.md)。
 
 ---
@@ -84,7 +85,7 @@ SECOM_defect_detection/
 │   ├── 00_data_contract.py       # 資料契約驗證（含標籤方向獨立佐證）
 │   ├── 01_eda.py                 # EDA + 結構性特徵篩選 + 時間切分
 │   ├── 02_imputation_compare.py  # 中位數 vs MICE 對照
-│   ├── 03_supervised_xgb.py      # 監督式 XGBoost 基準（上限對照）
+│   ├── 03_supervised_xgb.py      # 監督式 XGBoost 對照
 │   ├── 04_smote_compare.py       # SMOTE vs 權重法對照
 │   ├── 05_anomaly_detection.py   # 主軸：IF / LOF / Autoencoder
 │   ├── 06_calibration_cost.py    # 機率校準 + 成本敏感門檻
@@ -121,6 +122,8 @@ python src/06_calibration_cost.py
 python src/07_stress_test.py
 ```
 
+本次重驗可單獨執行 `python src/verify_oof.py`。只需原始 CSV 和套件，若本機有舊 OOF 檔會另做比對。上方 00–07 會寫入報表，建議在獨立副本執行。
+
 - 全域隨機種子 `SEED=42`（numpy / scikit-learn / xgboost / torch）。
 - 中間資料一律落地為 `.parquet`/`.csv`（不入版控，可重建）。
 
@@ -133,13 +136,9 @@ python src/07_stress_test.py
 
 ---
 
-## 誠實邊界（不可省略）
+## 適用範圍
 
-- 結論建立在 **SECOM 這一份**匿名、離線、單時段的資料上；絕對辨識力屬中等量級（PR-AUC ~0.11–0.18），
-  「達監督式 62–63%」是「相對可行性」而非「高效能」。
-- 成本比 `r=20` 是**為對齊安全攸關目標職能而明示的商業假設**，非從資料推得；不宣稱 SECOM 產品屬安全攸關。
-- 時間外推結論為**定性**（hold-out 僅 14 個 fail，CI 寬）。
-- 天花板源自三項先天限制：匿名特徵、小 fail 樣本、離線批次——詳見報告限制章節。
+成本比是假設，實際查驗能力與成本未知。時間外推只有 14 筆瑕疵，各模型的 AP 與盛行率之比變動方向不同，無法排除偶然波動。
 
 ---
 

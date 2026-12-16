@@ -13,13 +13,13 @@ Phase 4（🔵 深鑽）— 機率校準 + 成本敏感決策（決策理論骨�
      誠實邊界：SECOM 匿名、不知是否真為安全攸關，r=20 是「為對齊目標職能而明示的假設」。
   3. 最佳門檻閉式解：p* = C_FP/(C_FN+C_FP) = 1/(1+r)。r=20 → p* = 1/21 ≈ 0.048。
   4. 門檻用**窮舉非 greedy**：候選=所有相異校準機率，全掃一遍是 exact 全域最小。
-     算兩個門檻互相對照：閉式 1/(1+r)（理論）vs 驗證集窮舉最小期望成本（經驗）。
-     兩者分歧本身是校準診斷：吻合→校準可信；分歧→誠實報告尾端校準受小樣本限制。
+     閉式門檻與開發集窮舉對照。
+     開發集同時用於擬合校準器與比較門檻，不能推論部署成本。
   5. 成本比敏感度 = 掃描（非選擇）：掃 r∈[1,50]，畫 r→p*(r)→經驗門檻/期望成本；
-     標出解析中性翻轉點 r=1。**r=20 是頭條操作點，掃描只證穩健、不做選擇。**
+     敏感度分析只展示假設成本比改變時，最佳門檻如何變動。
 
 防洩漏：校準只在 dev OOF 上 fit；時間外推 hold-out 留待 Phase 5 只碰一次。
-誠實：經驗門檻在 dev 上選（與校準同資料）→ 屬發展集診斷，最終數字由 Phase 5 holdout 給。
+誠實：經驗門檻在 dev 上選（與校準同資料）→ 屬發展集診斷，後期成本重驗見 verify_oof.py。
 
 產出：fig09_reliability.png、fig10_cost_sensitivity.png、docs/experiment-tracking.md 實驗 5。
 執行：.venv/Scripts/python src/06_calibration_cost.py
@@ -127,7 +127,7 @@ def main() -> None:
 def make_figures(y, cal_probs, raw_xgb, rs, p_star_curve, t_emp_curve, prev, primary):
     # fig09：reliability curves。加 XGBoost「校準前」對照——校準前明顯偏離對角線，
     # isotonic 校準後才落上，藉此展示「校準確實在做事」（Brier 也由 0.0706→0.0656）。
-    # 註：校準在 dev 上 in-sample fit，校準後曲線近完美屬可預期；真正驗證在 Phase 5 holdout。
+    # 開發集同時用於擬合校準器與比較門檻，不能推論部署成本。
     fig = go.Figure()
     fig.add_trace(go.Scatter(x=[0, 1], y=[0, 1], mode="lines",
                              line=dict(dash="dash", color="gray"), name="完美校準"))
@@ -155,7 +155,7 @@ def make_figures(y, cal_probs, raw_xgb, rs, p_star_curve, t_emp_curve, prev, pri
                    annotation_text=f"頭條操作點 r={COST_RATIO_BASE}")
     fig2.add_vline(x=1, line_dash="dot", line_color="gray",
                    annotation_text="解析中性 r=1")
-    fig2.update_layout(title="成本比敏感度：r → 最佳門檻（掃描證穩健，非選擇）",
+    fig2.update_layout(title="成本比敏感度：r 與開發集門檻",
                        xaxis_title="成本比 r (FN:FP)", yaxis_title="校準後機率門檻",
                        font=dict(family=FONT, size=13), template="plotly_white")
     ef.safe_write_image(fig2, ef.FIGURES / "fig10_cost_sensitivity.png")
@@ -175,7 +175,7 @@ def write_experiment(records, prev, p_star, primary, rs, p_star_curve, t_emp_cur
     if same_decision:
         diag = (f"**決策一致**：閉式 p*={p_star:.4f} 與經驗門檻={pr['t_emp']:.4f} 雖數值差 {diverge*100:.0f}%，"
                 f"但選出的攔截集合完全相同（TP/FP={pr['tp_closed']}/{pr['fp_closed']}）→ "
-                f"操作點穩健；門檻數值差距僅反映 isotonic 在稀疏尾端的平坦階梯（小樣本下門檻不被唯一決定）。")
+                f"開發集同時用於擬合校準器與比較門檻，不能推論部署成本。")
     else:
         diag = (f"**決策分歧**：閉式攔截 {pr['tp_closed']}/{pr['fp_closed']} vs 經驗 {pr['tp_emp']}/{pr['fp_emp']} "
                 f"→ 誠實報告：尾端（極低門檻、極少 fail）校準受小樣本限制。")
@@ -183,9 +183,7 @@ def write_experiment(records, prev, p_star, primary, rs, p_star_curve, t_emp_cur
     cost_sup = pr["cost_closed"]
     cost_ad_best = min(r["cost_closed"] for r in records if r["name"] != primary)
     cost_insight = (
-        f"r={COST_RATIO_BASE} 下監督式 XGBoost 期望成本={cost_sup}，最佳 AD={cost_ad_best}："
-        f"AD 辨識力弱（PR-AUC~0.11）使成本最佳決策塌縮為『近乎全攔』（攔截幾乎所有樣本以免漏檢），"
-        f"監督式較強辨識力換到實質成本節省。**這正是半監督在安全攸關操作點的代價，誠實揭露。**"
+        f"r={COST_RATIO_BASE} 下開發集成本為 XGBoost {cost_sup}，最低 AD 成本 {cost_ad_best}。開發集同時用於擬合校準器與比較門檻，不能推論部署成本。"
     )
     block = f"""
 ---
@@ -209,14 +207,9 @@ def write_experiment(records, prev, p_star, primary, rs, p_star_curve, t_emp_cur
 {rows}
 
 - **兩門檻診斷（{primary}）**：{diag}
-  p*≈{p_star*100:.1f}% 非常接近盛行率 {prev*100:.1f}%——這是高 FN 成本把門檻壓到接近盛行率的必然。
+  門檻取決於假設成本比。
 - **決策理論洞見**：{cost_insight}
-- **成本比敏感度（掃描 r∈[1,50]，證穩健、非選擇）**：
-  - 解析中性翻轉點 r=1（p*=0.5：r>1 偏少漏檢、r<1 偏少誤殺）——數學上 trivial。
-  - r={COST_RATIO_BASE} 為頭條操作點；圖 fig10 顯示 r→p*(r) 與經驗門檻曲線。
-  - **r={COST_RATIO_BASE} 是操作點，掃描只證決策在合理區間穩健、不做選擇**（守誠實紅線）。
-- **面試金句**：成本比是「明示的、不確定的商業參數」，證明決策在合理區間穩健並指出翻轉點，
-  展示不確定下做出站得住決策的判斷力。
+- 敏感度分析只展示假設成本比改變時，最佳門檻如何變動。
 """
     with (ef.DOCS / "experiment-tracking.md").open("a", encoding="utf-8") as f:
         f.write(block)

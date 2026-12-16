@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-Phase 5 — 壓力測試（證明結論穩健而非調出來的）
+Phase 5 — 壓力測試
 
 包含：
-  A. 時間外推 hold-out（軌二，**首次也是唯一一次碰封存的 392 筆**）：
+  A. 時間外推 hold-out（軌二，**歷史留出集 392 筆**）：
      用全 dev 訓練、在 holdout 上各模型評估一次。定性穩健性檢查——戳製程漂移 / 時間洩漏，
      不追求顯著（holdout 僅 14 fail，CI 必寬）。因 dev/holdout 盛行率不同（7.66% vs 3.57%），
      一律報「PR-AUC 相對各自盛行率的 lift」以公平對照。
@@ -60,7 +60,7 @@ def main() -> None:
     Xd, yd = dev[feats], dev["y"].to_numpy()
     Xh, yh = hold[feats], hold["y"].to_numpy()
     prev_d, prev_h = yd.mean(), yh.mean()
-    print(f"[資料] dev {Xd.shape} 盛行率={prev_d:.4f} | holdout {Xh.shape} 盛行率={prev_h:.4f}（首次碰）")
+    print(f"[資料] dev {Xd.shape} 盛行率={prev_d:.4f} | holdout {Xh.shape} 盛行率={prev_h:.4f}")
 
     # dev CV 參考（軌一 OOF）
     oof = pd.read_parquet(ef.DATA_PROC / "oof_scores.parquet")
@@ -70,7 +70,7 @@ def main() -> None:
         "Autoencoder(半監督)": "score_ae",
     }
 
-    # ---- A. 時間外推 hold-out（首次碰、只碰一次）----
+    # ---- A. 時間外推 hold-out----
     fitters = {
         "XGBoost(監督式)": m03.xgb_fit_predict,
         "IsolationForest": m05.fit_predict_if,
@@ -81,7 +81,7 @@ def main() -> None:
     print("=" * 70)
     rowsA = []
     for name, fp in fitters.items():
-        score_h = fp(Xd, yd, Xh)                       # 全 dev 訓練、holdout 預測（首次碰）
+        score_h = fp(Xd, yd, Xh)                       # 全 dev 訓練、holdout 預測
         pr_h, lift_h = lift_over_base(yh, score_h)
         pt, lo, hi = ef.bootstrap_ci(ef.pr_auc, yh, score_h, n_boot=1000)
         # dev CV 參考
@@ -149,7 +149,7 @@ def write_experiment(rowsA, prev_d, prev_h, pr_full, pr_abl, degr, topk, drop_fe
 
 ## 實驗 6：壓力測試 — Phase 5
 
-### A. 時間外推 hold-out（軌二，首次也是唯一一次碰 holdout 392 筆，14 fail）
+### A. 時間外推 hold-out（軌二，歷史留出集 392 筆，14 fail）
 - **定位**：定性穩健性檢查，**不追求顯著**（14 fail → CI 必寬）。dev/holdout 盛行率不同
   （{prev_d*100:.2f}% vs {prev_h*100:.2f}%），故報「PR-AUC 相對各自盛行率的 lift」公平對照。
 
@@ -157,23 +157,20 @@ def write_experiment(rowsA, prev_d, prev_h, pr_full, pr_abl, degr, topk, drop_fe
 |---|---|---|
 {rowsA_md}
 
-- **判讀**：所有模型在晚期 holdout 的 lift 仍 >1（高於隨機），顯示排序能力在時間外推下未崩潰、
-  無明顯 look-ahead 洩漏；但 lift 較 dev 下降，符合 EDA 已揭示的製程漂移（fail 率隨時間下滑）。
-  因 14 fail 使 CI 很寬，此結論為**定性**。
+- 時間外推只有 14 筆瑕疵，各模型的 AP 與盛行率之比變動方向不同，無法排除偶然波動。
 
-### B. 特徵消融（移除最重要特徵，證明不靠單一特徵）
+### B. 探索性特徵消融
 - 移除 XGBoost top-{topk} 重要特徵後重跑 dev CV：
   全特徵 PR-AUC={pr_full:.4f} → 移除後={pr_abl:.4f}（**退化 {degr:.1f}%**）。
 - 移除的特徵：{drop_feats}
-- **判讀**：{'退化有限 → 訊號分散在多特徵、結論不靠單一特徵（呼應 EDA 訊號微弱分散）。' if abs(degr) < 30 else '退化明顯 → 結論對少數特徵敏感，須註記。'}
+- 移除的欄位依全開發集的重要度選定，結果僅供探索。
 
 ### C-E. 引用前階段壓力測試
 - **多種子穩健性**：軌一 5×5 的跨 repeat std 即多種子證據（Phase 2/3：XGBoost PR-AUC repeat std≈0.010）。
 - **缺失門檻敏感度**：50% vs 60% 刪除門檻同 24 欄（Phase 1），結論不隨門檻變。
-- **成本比敏感度**：r∈[1,50] 掃描（Phase 4 fig10），決策在合理區間穩健。
+- 敏感度分析只展示假設成本比改變時，最佳門檻如何變動。
 
-**整體結論**：頭條（半監督 AD 達監督式 ~62-63%）與操作決策在多種子、時間外推、特徵消融、缺失門檻、
-成本比五項壓力測試下穩健，非調參調出來的。
+各檢查分別回答不同問題，無法證明開發集的相對 AP 或成本優勢能延續到新批次。
 """
     with (ef.DOCS / "experiment-tracking.md").open("a", encoding="utf-8") as f:
         f.write(block)

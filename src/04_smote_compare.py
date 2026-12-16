@@ -126,13 +126,7 @@ def main() -> None:
 
 def write_experiment(results: dict, prev: float) -> None:
     w, s = results["scale_pos_weight"]["pr_auc"], results["SMOTE"]["pr_auc"]
-    # 判定：SMOTE 是否實質贏過權重法（點估計超出權重法 95% CI 上界）
-    smote_wins = s["point"] > w["ci_high"]
-    verdict = (
-        "SMOTE 點估計超出權重法 95% CI 上界 → 有實質提升證據。"
-        if smote_wins else
-        "SMOTE 點估計落在權重法 95% CI 內 → **未實質贏過權重法**（誠實負面結果，符合藍圖預期）。"
-    )
+    verdict = f"SMOTE 減權重法 AP 點估計差為 {s['point']-w['point']:+.4f}。未檢驗等效性。"
     rows = "\n".join(
         f"| {m} | {fmt(results['scale_pos_weight'], m)} | {fmt(results['SMOTE'], m)} |"
         for m in ["pr_auc", "partial_auc_low_fpr", "lift_top5", "lift_top10"]
@@ -155,7 +149,6 @@ def write_experiment(results: dict, prev: float) -> None:
 
 - **結論**：{verdict}
   → Phase 3 之外的監督式對照**維持權重法**（更簡單、無合成樣本風險）。
-  SMOTE 在小樣本高維上以合成插值擴充少數類，未換到實質排序提升——又一次招牌負面結果誠實揭露。
 """
     with (ef.DOCS / "experiment-tracking.md").open("a", encoding="utf-8") as f:
         f.write(block)

@@ -2,8 +2,7 @@
 """
 Phase 2 — 安全骨幹：監督式 XGBoost 基準線（⚪ 熟手快速）
 
-角色定位：監督式「上限與對照組」。不是主秀，快速搭好即可（不做無底洞調參）。
-讓主軸 Phase 3 能說出關鍵結論：「半監督 AD 在不用 fail 標籤訓練下，達到監督式 PR-AUC 的 __%」。
+角色定位：提供監督式對照，不視為效能上限。
 
 設計（沿用不平衡排序框架）：
   - scale_pos_weight = #neg/#pos，**在每個 fold 的訓練子集內計算**（防洩漏；用全資料算會洩漏標籤分布）。
@@ -131,7 +130,7 @@ def write_experiment(res: dict, triv: dict) -> None:
 
 ## 實驗 2：監督式 XGBoost 基準線 — Phase 2
 
-- **角色**：監督式上限與對照組（非主秀）。建立後供 Phase 3 半監督 AD 對照。
+- **角色**：監督式對照。
 - **設計**：dev 上 {ef.CV_N_REPEATS}×{ef.CV_N_SPLITS} 重複分層 K-fold；scale_pos_weight **於每 fold 訓練子集內計算**（防洩漏）；
   **不預設 SMOTE**；XGBoost 原生處理 NaN（樹模型不需插補/標準化）。
 - **超參（固定，不 grid search）**：{XGB_PARAMS}
@@ -145,7 +144,7 @@ def write_experiment(res: dict, triv: dict) -> None:
   但 fail recall = {triv['recall_fail_all_pass']:.0f}、PR-AUC = {triv['pr_auc_random']:.4f}（= 盛行率）。
   → 戳破 accuracy 假象：XGBoost PR-AUC {res['pr_auc']['point']:.4f} 是隨機基準的
   **{res['pr_auc']['point']/prev:.1f} 倍**，才是有意義的辨識力。
-- **結論**：監督式可達 PR-AUC {res['pr_auc']['point']:.4f}，作為 Phase 3 半監督 AD 的對照上限。
+- **結論**：XGBoost 的開發集 AP 為 {res['pr_auc']['point']:.4f}。
   此分數為「校準前機率」直接當風險排序；機率校準與成本敏感門檻留待 Phase 4。
 """
     with (ef.DOCS / "experiment-tracking.md").open("a", encoding="utf-8") as f:

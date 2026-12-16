@@ -112,13 +112,7 @@ def main() -> None:
 
 def write_experiment(results: dict, costs: dict, prevalence: float) -> None:
     med, mice = results["median"]["pr_auc"], results["MICE"]["pr_auc"]
-    # 判定是否「實質差異」：MICE 點估計是否超出 median 的 95% CI 上界
-    material = mice["point"] > med["ci_high"]
-    verdict = (
-        "MICE 點估計超出 median 的 95% CI 上界 → 有實質提升的證據。"
-        if material else
-        "MICE 點估計落在 median 的 95% CI 內 → **無實質提升的證據**（誠實負面結果）。"
-    )
+    verdict = f"MICE 減中位數插補的 AP 點估計差為 {mice['point']-med['point']:+.4f}。未檢驗等效性。"
     rows = "\n".join(
         f"| {m} | {fmt(results['median'], m)} | {fmt(results['MICE'], m)} |"
         for m in ["pr_auc", "partial_auc_low_fpr", "lift_top1", "lift_top5", "lift_top10"]
@@ -142,8 +136,7 @@ def write_experiment(results: dict, costs: dict, prevalence: float) -> None:
 - **計算成本**：median {costs['median']:.1f}s vs MICE {costs['MICE']:.1f}s
   （MICE 約為 median 的 {costs['MICE']/max(costs['median'],1e-9):.1f} 倍）。
 - **結論**：{verdict}
-  → 後續 Phase 2/3 **採用中位數插補**（更簡單、便宜、效果未被 MICE 顯著超越），符合 KISS 與藍圖預期；
-  MICE 的高成本未換到實質回報，作為一次招牌負面結果誠實揭露。
+  後續採用計算負擔較小的中位數插補。
 """
     path = ef.DOCS / "experiment-tracking.md"
     header = "" if path.exists() else "# 實驗追蹤紀錄\n\n> 每個實驗：假設 / 參數 / 結果 / 結論。SEED 固定並記錄。\n"

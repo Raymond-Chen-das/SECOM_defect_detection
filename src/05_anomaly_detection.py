@@ -2,7 +2,7 @@
 """
 Phase 3（🔵 主軸，80% 深度）— 半監督 / 無監督異常偵測 + 誠實評估
 
-核心問句：在**完全不使用 fail 標籤訓練**下，半監督異常偵測能逼近監督式 XGBoost 的瑕疵辨識力到什麼程度？
+各模型使用不同程度的標籤資訊。IF、LOF 擬合全部訓練列，AE 依標籤篩出合格品。
 
 三個 AD 模型（全部輸出 risk_score：越大越像 fail，餵進同一把尺）：
   - Isolation Forest（無監督）：fit 全訓練 fold（不分標籤），risk = -score_samples。
@@ -11,11 +11,11 @@ Phase 3（🔵 主軸，80% 深度）— 半監督 / 無監督異常偵測 + 誠
 
 防洩漏鐵則（藍圖招牌）：
   - 補值/標準化只在訓練 fold fit；AE 的補值/標準化只在訓練 fold 的 **pass 子集** fit。
-  - AE **只用 pass 樣本訓練**；fail 標籤永不進訓練，只當驗證。
+  - AE 依標籤篩出 pass 子集，剔除 fail。
   - AE early stopping 看 **pass-only 驗證重建損失**，不偷看 fail。
 
 評估：軌一 dev 5×5 重複分層 K-fold，OOF risk_score + bootstrap 95% CI；與 Phase 2 XGBoost 同尺對照。
-誠實：用 bootstrap CI 量化不確定性；明說無監督天花板；預期「AE 未必贏 IF」寫成方法論發現。
+單一模型的區間無法檢驗兩模型之差。固定折外分數的成對重抽見 `src/verify_oof.py`。
 
 產出：
   - reports/figures/fig07_pr_overlay.png（XGBoost / IF / LOF / AE PR 曲線疊圖）
@@ -249,16 +249,15 @@ def write_experiment(results, models, sup_pr, prev):
     rows = "\n".join(row(n) for n in models)
     if_pr = results["IsolationForest"]["pr_auc"]["point"]
     ae_pr = results["Autoencoder"]["pr_auc"]["point"]
-    ae_vs_if = "未贏過" if ae_pr <= results["IsolationForest"]["pr_auc"]["ci_high"] else "贏過"
     best = max(models, key=lambda n: results[n]["pr_auc"]["point"])
     block = f"""
 ---
 
 ## 實驗 4：半監督 / 無監督異常偵測（主軸）— Phase 3
 
-- **問句**：完全不用 fail 標籤訓練下，半監督 AD 能逼近監督式 XGBoost（PR-AUC={sup_pr:.4f}）到什麼程度？
+- 各模型使用不同程度的標籤資訊。IF、LOF 擬合全部訓練列，AE 依標籤篩出合格品。
 - **設計**：dev 5×5 重複分層 K-fold；IF/LOF fit 全訓練 fold；**AE 只用訓練 fold 的 pass 樣本訓練**、
-  fail 只當驗證、early stopping 看 pass-only 重建損失。所有補值/標準化只在訓練 fold（AE 在 pass 子集）fit。
+  依標籤篩選，早停使用合格品重建損失。
 - **參數**：IF(n_estimators=200)；LOF(n_neighbors=20, novelty)；
   AE(444→128→32→128→444, dropout=0.1, Adam lr=1e-3, wd=1e-5, early stopping patience=15)；SEED={ef.SEED}。
 - **結果**（PR-AUC 隨機基準={prev:.4f}；監督式對照={sup_pr:.4f}）：
@@ -267,17 +266,9 @@ def write_experiment(results, models, sup_pr, prev):
 |---|---|---|---|---|
 {rows}
 
-- **頭條洞見**：表現最佳的 AD 模型為 **{best}**，PR-AUC={results[best]['pr_auc']['point']:.4f}
-  = 監督式 XGBoost 的 **{results[best]['pr_auc']['point']/sup_pr*100:.0f}%**——在標籤稀缺的真實製程場景，
-  半監督 AD 是可行的替代方案（但有天花板，見下）。
-- **方法論發現（AE vs IF）**：AE PR-AUC={ae_pr:.4f}、IF PR-AUC={if_pr:.4f}，
-  AE **{ae_vs_if}** IF（落在 IF 95% CI 內視為未實質贏）。呼應藍圖預期：
-  **DL 在小型高維表格資料上未必贏過 tree-based AD**，這是方法論發現而非失敗。
-- **靈魂問題（fail 僅 90 筆當驗證，憑什麼相信抓的是真瑕疵而非雜訊）**：
-  以 bootstrap CI 量化不確定性；CI 明顯高於隨機基準 {prev:.4f} 即為「抓到真訊號」的證據；
-  CI 寬度則誠實反映小樣本限制。
-- **誠實天花板**：匿名特徵（無法做領域式特徵工程）+ 小 fail 樣本（CI 寬）+ 離線批次（無時序動態）
-  三者共同壓低了無監督能達到的上限；AD 與監督式的差距主要源自此，而非方法實作。
+- 異常偵測中 AP 點估計最高為 {best}，其 AP 除以 XGBoost AP 為 {results[best]['pr_auc']['point']/sup_pr:.1%}。
+- AE AP={ae_pr:.4f}，IF AP={if_pr:.4f}。此比值不代表召回率。
+- 單一模型的區間無法檢驗兩模型之差。固定折外分數的成對重抽見 `src/verify_oof.py`。
 """
     with (ef.DOCS / "experiment-tracking.md").open("a", encoding="utf-8") as f:
         f.write(block)
